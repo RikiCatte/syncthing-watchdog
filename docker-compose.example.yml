@@ -1,0 +1,49 @@
+services:
+  syncthing-watchdog:
+    container_name: syncthing-watchdog
+    build: .
+    image: ghcr.io/rikicatte/syncthing-watchdog:latest
+    restart: unless-stopped
+    # Reach Syncthing running on the Docker host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Syncthing
+      SYNCTHING_URL: "http://host.docker.internal:8384"
+      SYNCTHING_API_KEY: "${SYNCTHING_API_KEY:?set SYNCTHING_API_KEY in .env}"
+      WATCH_DEVICES: "${WATCH_DEVICES:-}"
+      # Thresholds and polling
+      MAX_SILENCE_DAYS: "${MAX_SILENCE_DAYS:-3}"
+      DEVICE_MAX_SILENCE_DAYS: "${DEVICE_MAX_SILENCE_DAYS:-}"
+      CHECK_INTERVAL: "${CHECK_INTERVAL:-1m}"
+      RE_ALERT_HOURS: "${RE_ALERT_HOURS:-24}"
+      SKIP_PAUSED: "${SKIP_PAUSED:-true}"
+      TZ: "${TZ:-UTC}"
+      # Web UI
+      WEB_BIND: "${WEB_BIND:-0.0.0.0:8099}"
+      WEB_AUTH: "${WEB_AUTH:?set WEB_AUTH in .env, format user:pass}"
+      SECRET_KEY: "${SECRET_KEY:-}"
+      # State
+      STATE_DB: "${STATE_DB:-/data/watchdog.db}"
+      # Notification channels (at least one required)
+      DISCORD_WEBHOOK_URL: "${DISCORD_WEBHOOK_URL:-}"
+      SLACK_WEBHOOK_URL: "${SLACK_WEBHOOK_URL:-}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_TO: "${SMTP_TO:-}"
+      GENERIC_WEBHOOK_URL: "${GENERIC_WEBHOOK_URL:-}"
+    ports:
+      # localhost only (access via SSH tunnel). LAN: "192.168.1.10:8099:8099". All interfaces: "8099:8099" (then set WEB_AUTH).
+      - "127.0.0.1:8099:8099"
+    volumes:
+      # Host directory must be owned by the container's app user. Find its uid/gid (see README):
+      #   docker compose run --rm --no-deps --entrypoint id syncthing-watchdog app
+      #   mkdir -p watch-data && sudo chown -R <uid>:<gid> watch-data
+      - ./watch-data:/data
