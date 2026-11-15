@@ -30,6 +30,28 @@ class ParseIntervalTest(unittest.TestCase):
                 monitor.parse_interval(bad)
 
 
+class ParseDurationTest(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(monitor.parse_duration_str("3d"), 3.0)
+        self.assertEqual(monitor.parse_duration_str("12h"), 0.5)
+        self.assertAlmostEqual(monitor.parse_duration_str("45m"), 45 / 1440)
+        self.assertAlmostEqual(monitor.parse_duration_str("6h30m"), 6.5 / 24)
+
+    def test_combined(self):
+        expected = 2.0 + 0.25 + 30 / 1440
+        self.assertAlmostEqual(monitor.parse_duration_str("2d6h30m"), expected)
+        self.assertAlmostEqual(monitor.parse_duration_str("2d 6h 30m"), expected)
+        self.assertAlmostEqual(monitor.parse_duration_str("2D6H30M"), expected)
+
+    def test_bare_integer_is_days(self):
+        self.assertEqual(monitor.parse_duration_str("3"), 3.0)
+
+    def test_invalid_returns_none(self):
+        for bad in ("0d", "", None, "abc", "2.5d", "2x", "   ", "d"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(monitor.parse_duration_str(bad))
+
+
 class ParseBoolAndOverridesTest(unittest.TestCase):
     def test_parse_bool(self):
         self.assertTrue(monitor.parse_bool("YES"))
@@ -39,10 +61,14 @@ class ParseBoolAndOverridesTest(unittest.TestCase):
 
     def test_parse_overrides(self):
         self.assertEqual(monitor.parse_overrides(None), {})
-        self.assertEqual(monitor.parse_overrides('{"iPhone-16Pro": 2.0}'), {"iPhone-16Pro": 2.0})
+        overrides = monitor.parse_overrides('{"iPhone": "1d12h30m"}')
+        self.assertAlmostEqual(overrides["iPhone"], 1.5 + 30 / 1440)
+
+    def test_parse_overrides_bare_number_is_days(self):
+        self.assertEqual(monitor.parse_overrides('{"x": 2}'), {"x": 2.0})
 
     def test_parse_overrides_rejects_bad_input(self):
-        for bad in ("{not json", "[1, 2]", '{"phone": "two"}'):
+        for bad in ("{not json", "[1, 2]", '{"x": "zzz"}', '{"x": 0}', '{"x": "0d"}', '{"x": true}'):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 monitor.parse_overrides(bad)
 
@@ -64,9 +90,14 @@ class LoadConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SYNCTHING_API_KEY"):
             monitor.load_config({"SYNCTHING_API_KEY": "  "})
 
+    def test_max_silence_duration(self):
+        cfg = monitor.load_config({"SYNCTHING_API_KEY": "k", "MAX_SILENCE": "2d6h30m"})
+        self.assertAlmostEqual(cfg["max_silence_days"], 2.0 + 0.25 + 30 / 1440)
+        self.assertEqual(monitor.load_config({"SYNCTHING_API_KEY": "k", "MAX_SILENCE": "5"})["max_silence_days"], 5.0)
+
     def test_numeric_errors_raise(self):
-        with self.assertRaisesRegex(ValueError, "MAX_SILENCE_DAYS"):
-            monitor.load_config({"SYNCTHING_API_KEY": "k", "MAX_SILENCE_DAYS": "three"})
+        with self.assertRaisesRegex(ValueError, "MAX_SILENCE must be a duration"):
+            monitor.load_config({"SYNCTHING_API_KEY": "k", "MAX_SILENCE": "nope"})
 
     def test_watch_devices_parsed(self):
         cfg = monitor.load_config({"SYNCTHING_API_KEY": "k", "WATCH_DEVICES": "phone, laptop ,"})

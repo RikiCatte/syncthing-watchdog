@@ -33,8 +33,8 @@ Variables are read from the environment. The compose file maps them from `.env`.
 |---|---|---|
 | `SYNCTHING_API_KEY` | (required) | Syncthing API key. |
 | `SYNCTHING_URL` | `http://127.0.0.1:8384` | Syncthing base URL. The compose file sets `http://host.docker.internal:8384`. |
-| `MAX_SILENCE_DAYS` | `3` | Default silence threshold in days. |
-| `DEVICE_MAX_SILENCE_DAYS` | (empty) | JSON object mapping device name or ID to days, e.g. `{"iPhone-16Pro": 2.0}`. Overrides the dashboard value. |
+| `MAX_SILENCE` | `3d` | Default silence threshold. Duration with `d`, `h`, `m` units, combinable, e.g. `3d`, `12h`, `45m`, `2d6h30m`. A bare number means days. |
+| `DEVICE_MAX_SILENCE` | (empty) | JSON object mapping device name or ID to a duration, e.g. `{"iPhone-16Pro": "1d12h30m"}`. Overrides the dashboard value. |
 | `WATCH_DEVICES` | (empty = all) | Comma-separated device names or IDs to monitor. |
 | `CHECK_INTERVAL` | `1m` | Poll interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or plain seconds. Minimum 10 seconds. |
 | `RE_ALERT_HOURS` | `24` | Hours between repeated alerts while a device stays silent. |
@@ -84,7 +84,7 @@ Use the **Send test notification** button in the dashboard to check each channel
 
 - **Syncthing server:** version, architecture, OS, uptime, device ID, GUI address, and a **Check now** button.
 - **Folders:** label, folder ID, state, and last scan.
-- **Monitored devices:** status, last ping, threshold in days, enabled toggle, and delete.
+- **Monitored devices:** status, last ping, threshold in days, hours, and minutes, enabled toggle, and delete.
 - **Add device:** choose a Syncthing device and a threshold.
 - **Notifications:** configured channels and the test button.
 - **Recent events:** alerts, recoveries, notification failures, and Syncthing API errors.
@@ -93,9 +93,10 @@ Deleting a device removes it from monitoring only. It is never removed from Sync
 
 ## Thresholds
 
-- `MAX_SILENCE_DAYS` is the default threshold for every device.
-- The dashboard sets a threshold per device.
-- `DEVICE_MAX_SILENCE_DAYS` overrides the dashboard value for the devices it names.
+- Thresholds are durations in days, hours, and minutes (`d`, `h`, `m`, combinable, e.g. `2d6h30m`).
+- `MAX_SILENCE` is the default threshold for every device.
+- The dashboard sets a threshold per device, using the same days/hours/minutes fields.
+- `DEVICE_MAX_SILENCE` overrides the dashboard value for the devices it names.
 - `WATCH_DEVICES` limits which devices appear and are monitored.
 
 ## Exposure and authentication

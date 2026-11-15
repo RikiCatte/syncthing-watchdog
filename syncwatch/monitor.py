@@ -16,6 +16,8 @@ MIN_INTERVAL = 10
 _INTERVAL_RE = re.compile(r"^(\d+)([smhd]?)$")
 _INTERVAL_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
+_DURATION_RE = re.compile(r"\s*(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?", re.IGNORECASE)
+_BARE_DAYS_RE = re.compile(r"\d+")
 _TRUE = {"true", "1", "yes"}
 _FALSE = {"false", "0", "no"}
 SERVER_KEYS = ("uptime", "myID", "startTime", "guiAddressUsed")
@@ -93,16 +95,42 @@ def parse_web_auth(raw):
     return (user, password)
 
 
+def parse_duration_str(raw):
+    if raw is None or not raw.strip():
+        return None
+    s = raw.strip()
+    if _BARE_DAYS_RE.fullmatch(s):
+        days = float(s)
+    else:
+        match = _DURATION_RE.fullmatch(s)
+        if not match:
+            return None
+        d, h, m = (int(g or 0) for g in match.groups())
+        days = d + h / 24 + m / 1440
+    return days if days > 0 else None
+
+
 def parse_overrides(raw):
     if not raw or not raw.strip():
         return {}
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"DEVICE_MAX_SILENCE_DAYS is not valid JSON: {exc}") from None
-    if not isinstance(data, dict) or not all(_is_number(v) for v in data.values()):
-        raise ValueError("DEVICE_MAX_SILENCE_DAYS must be a JSON object mapping device name or ID to days")
-    return data
+        raise ValueError(f"DEVICE_MAX_SILENCE is not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise ValueError("DEVICE_MAX_SILENCE must be a JSON object mapping device name or ID to a duration like '2d6h30m'")
+    overrides = {}
+    for key, value in data.items():
+        if _is_number(value):
+            days = float(value)
+        elif isinstance(value, str):
+            days = parse_duration_str(value)
+        else:
+            days = None
+        if days is None or not days > 0:
+            raise ValueError(f"DEVICE_MAX_SILENCE[{key!r}] must be a positive duration like '2d6h30m', got {value!r}")
+        overrides[key] = days
+    return overrides
 
 
 def _is_number(value):
@@ -126,11 +154,15 @@ def load_config(env):
     if not api_key:
         raise ValueError("SYNCTHING_API_KEY is required")
     watch = [d.strip() for d in env.get("WATCH_DEVICES", "").split(",") if d.strip()]
+    max_silence = _get(env, "MAX_SILENCE", "3d")
+    max_silence_days = parse_duration_str(max_silence)
+    if max_silence_days is None:
+        raise ValueError(f"MAX_SILENCE must be a duration like '2d6h30m' (or '3d', '12h', '45m'), got {max_silence!r}")
     return {
         "url": _get(env, "SYNCTHING_URL", "http://127.0.0.1:8384"),
         "api_key": api_key,
-        "max_silence_days": _float(env, "MAX_SILENCE_DAYS", "3.0"),
-        "overrides": parse_overrides(env.get("DEVICE_MAX_SILENCE_DAYS")),
+        "max_silence_days": max_silence_days,
+        "overrides": parse_overrides(env.get("DEVICE_MAX_SILENCE")),
         "watch_devices": watch or None,
         "check_interval": parse_interval(_get(env, "CHECK_INTERVAL", "1m")),
         "re_alert_hours": _float(env, "RE_ALERT_HOURS", "24"),
