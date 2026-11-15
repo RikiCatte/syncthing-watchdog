@@ -117,6 +117,7 @@ class SendChannelTest(unittest.TestCase):
         req = urlopen.call_args.args[0]
         self.assertEqual(req.get_header("Title"), "[Syncthing] Device silent: ph?ne")
         self.assertEqual(req.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(req.get_header("User-agent"), notify.USER_AGENT)
         self.assertEqual(req.data, b"body")
 
     def test_non_2xx_raises(self):
@@ -133,6 +134,7 @@ class SendChannelTest(unittest.TestCase):
         req = urlopen.call_args.args[0]
         self.assertEqual(json.loads(req.data), {"content": "subj\n\nbody"})
         self.assertEqual(req.get_header("Content-type"), "application/json")
+        self.assertEqual(req.get_header("User-agent"), notify.USER_AGENT)
 
 
 if __name__ == "__main__":

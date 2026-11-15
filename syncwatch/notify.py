@@ -8,6 +8,9 @@ logger = logging.getLogger(__name__)
 
 HTTP_TIMEOUT = 5
 SMTP_TIMEOUT = 10
+# Some webhook hosts (Discord via Cloudflare) reject the default
+# "Python-urllib/x.y" UA with HTTP 403 / error 1010.
+USER_AGENT = "syncthing-watchdog/0.1"
 
 REQUIRED_KEYS = {
     "discord": ("webhook_url",),
@@ -79,6 +82,7 @@ def _post_json(url, payload, headers=None, timeout=HTTP_TIMEOUT):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", USER_AGENT)
     for name, value in (headers or {}).items():
         req.add_header(name, value)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -125,6 +129,7 @@ def send_channel(channel, subject, body):
         if channel.get("token"):
             headers["Authorization"] = f"Bearer {channel['token']}"
         req = urllib.request.Request(channel["url"], data=body.encode("utf-8"), method="POST")
+        req.add_header("User-Agent", USER_AGENT)
         for name, value in headers.items():
             req.add_header(name, value)
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
