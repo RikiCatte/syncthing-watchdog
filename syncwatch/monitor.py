@@ -18,7 +18,8 @@ _INTERVAL_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 _FRACTION_RE = re.compile(r"(\.\d{6})\d+")
 _TRUE = {"true", "1", "yes"}
 _FALSE = {"false", "0", "no"}
-SERVER_KEYS = ("version", "arch", "os", "uptime", "myID", "startTime", "guiAddressUsed")
+SERVER_KEYS = ("uptime", "myID", "startTime", "guiAddressUsed")
+VERSION_KEYS = ("version", "arch", "os")
 
 
 def now_utc():
@@ -232,8 +233,9 @@ def _apply(conn, channels, now, device_id, name, threshold, state, connected, la
         set_state(conn, device_id, last_online_at=now_iso, down_since=None)
 
 
-def _server_info(status):
-    server = {k: status[k] for k in SERVER_KEYS if k in status}
+def _server_info(status, version):
+    server = {k: status.get(k) for k in SERVER_KEYS}
+    server.update({k: version[k] for k in VERSION_KEYS if k in version})
     if "system" in status:
         server["system"] = status["system"]
     return server
@@ -266,7 +268,8 @@ def _folder_summary(client):
             "label": folder.get("label") or folder_id,
             "paused": bool(folder.get("paused", False)),
             "state": status.get("state", "unknown"),
-            "last_scan": status.get("lastScan"),
+            # Syncthing has no dedicated last-scan field; stateChanged is the closest timestamp.
+            "last_scan": status.get("stateChanged"),
         })
     return folders
 
@@ -281,6 +284,12 @@ def poll_once(client, conn, cfg, channels):
     except RuntimeError as exc:
         return {"ok": False, "error": str(exc), "myID": None, "server": None, "folders": [],
                 "devices": []}
+
+    try:
+        version = client.get("/rest/system/version")
+    except RuntimeError as exc:
+        logger.warning("system version unavailable: %s", exc)
+        version = {}
 
     try:
         folders = _folder_summary(client)
@@ -330,7 +339,7 @@ def poll_once(client, conn, cfg, channels):
         _apply(conn, channels, now, device_id, name, threshold, state, connected, last_ok,
                action, detail)
 
-    return {"ok": True, "error": None, "myID": my_id, "server": _server_info(status),
+    return {"ok": True, "error": None, "myID": my_id, "server": _server_info(status, version),
             "folders": folders, "devices": summary}
 
 

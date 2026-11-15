@@ -60,19 +60,29 @@ class RequireAndValidateTest(unittest.TestCase):
             notify.validate_channels([{"type": "telegram", "token": "tok"}])
 
 
+class FmtDurationTest(unittest.TestCase):
+    def test_compact_units(self):
+        self.assertEqual(notify.fmt_duration(0.0), "0m")
+        self.assertEqual(notify.fmt_duration(3.0), "3d")
+        self.assertEqual(notify.fmt_duration(0.5), "12h")
+        self.assertEqual(notify.fmt_duration(0.5104), "12h 15m")
+        self.assertEqual(notify.fmt_duration(2.2708), "2d 6h 30m")
+
+
 class MessageTest(unittest.TestCase):
     def test_alert_message(self):
-        subject, body = notify.alert_message("phone", "DEV-1", 3.46, 3, "2026-01-01 10:00 UTC")
+        subject, body = notify.alert_message("iPhone", "ID", 3.0, 3.0, "12 Nov 2026 08:41")
 
-        self.assertEqual(subject, "[Syncthing] Device silent: phone")
-        self.assertIn("No connection for 3.5 days (threshold: 3 days).", body)
-        self.assertIn("Device ID: DEV-1", body)
+        self.assertEqual(subject, "[Syncthing] Device silent: iPhone")
+        self.assertIn("No connection for 3d (threshold: 3d)", body)
+        self.assertIn("Last seen: 12 Nov 2026 08:41", body)
+        self.assertIn("Device ID: ID", body)
 
     def test_recovery_message(self):
         subject, body = notify.recovery_message("phone", "DEV-1", 4.04)
 
         self.assertEqual(subject, "[Syncthing] Device back online: phone")
-        self.assertIn("reconnected after 4.0 days.", body)
+        self.assertIn("phone reconnected after 4d 58m", body)
         self.assertIn("Device ID: DEV-1", body)
 
 

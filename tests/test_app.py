@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from syncwatch import db, monitor
-from syncwatch.app import ago, create_app, fmt_ts, fmt_uptime
+from syncwatch.app import ago, create_app, fmt_ts, fmt_uptime, parse_duration, split_duration
 
 NOW = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
 CHANNELS = [{"type": "webhook", "url": "http://example.invalid"}]
@@ -17,9 +17,10 @@ class FakeClient:
     def __init__(self):
         self.responses = {
             "/rest/system/status": {
-                "myID": "ME-ID", "version": "v1.27.0", "arch": "amd64", "os": "linux",
-                "uptime": 1051200, "guiAddressUsed": "127.0.0.1:8384",
+                "myID": "ME-ID", "uptime": 1051200, "startTime": "2026-01-01T00:00:00Z",
+                "guiAddressUsed": "127.0.0.1:8384",
             },
+            "/rest/system/version": {"version": "v1.27.0", "arch": "amd64", "os": "linux"},
             "/rest/config/devices": [
                 {"deviceID": "ME-ID", "name": "me", "paused": False},
                 {"deviceID": "DEV-1", "name": "phone", "paused": False},
@@ -28,7 +29,7 @@ class FakeClient:
             "/rest/system/connections": {"connections": {"DEV-1": {"connected": True}}},
             "/rest/stats/device": {},
             "/rest/config/folders": [{"id": "docs", "label": "Docs", "paused": False}],
-            "/rest/db/status": {"docs": {"state": "idle", "lastScan": "2026-11-15T11:00:00Z"}},
+            "/rest/db/status": {"docs": {"state": "idle", "stateChanged": "2026-11-15T11:00:00Z"}},
         }
 
     def get(self, path):
@@ -160,33 +161,41 @@ class CsrfTest(AppTestCase):
 
 class DeviceActionsTest(AppTestCase):
     def test_add_device(self):
-        resp = self.post("/devices", {"device_id": "DEV-2", "threshold_days": "5"})
+        resp = self.post("/devices", {"device_id": "DEV-2", "days": "5", "hours": "0", "minutes": "0"})
 
         self.assertEqual(resp.status_code, 302)
         row = db.get_device(self.conn, "DEV-2")
         self.assertEqual((row["name"], row["threshold_days"], row["enabled"]), ("laptop", 5.0, 1))
 
     def test_add_device_rejects_bad_threshold(self):
-        resp = self.post("/devices", {"device_id": "DEV-2", "threshold_days": "abc"})
+        resp = self.post("/devices", {"device_id": "DEV-2", "days": "1", "hours": "99", "minutes": "0"})
 
         self.assertEqual(resp.status_code, 302)
         self.assertIsNone(db.get_device(self.conn, "DEV-2"))
 
     def test_add_device_rejects_unknown_device(self):
-        resp = self.post("/devices", {"device_id": "NOT-SEEN", "threshold_days": "5"})
+        resp = self.post("/devices", {"device_id": "NOT-SEEN", "days": "5", "hours": "0", "minutes": "0"})
 
         self.assertEqual(resp.status_code, 302)
         self.assertIsNone(db.get_device(self.conn, "NOT-SEEN"))
 
     def test_update_device_sets_threshold_and_disables(self):
-        resp = self.post("/devices/DEV-1", {"threshold_days": "7"})
+        resp = self.post("/devices/DEV-1", {"days": "7", "hours": "0", "minutes": "0"})
 
         self.assertEqual(resp.status_code, 302)
         row = db.get_device(self.conn, "DEV-1")
         self.assertEqual((row["threshold_days"], row["enabled"]), (7.0, 0))
 
+    def test_update_device_stores_days_hours_minutes_as_fractional_days(self):
+        self.post("/devices/DEV-1", {"days": "1", "hours": "12", "minutes": "30", "enabled": "1"})
+
+        row = db.get_device(self.conn, "DEV-1")
+        self.assertAlmostEqual(row["threshold_days"], 1.5208, places=4)
+        self.assertEqual(row["enabled"], 1)
+
     def test_update_unknown_device_is_404(self):
-        self.assertEqual(self.post("/devices/NOPE", {"threshold_days": "7"}).status_code, 404)
+        self.assertEqual(
+            self.post("/devices/NOPE", {"days": "7", "hours": "0", "minutes": "0"}).status_code, 404)
 
     def test_delete_device(self):
         resp = self.post("/devices/DEV-1/delete")
@@ -212,6 +221,19 @@ class ActionsTest(AppTestCase):
 
 
 class HelperTest(unittest.TestCase):
+    def test_split_duration(self):
+        self.assertEqual(split_duration(3.0), (3, 0, 0))
+        self.assertEqual(split_duration(2.2708), (2, 6, 30))
+
+    def test_parse_duration(self):
+        self.assertAlmostEqual(parse_duration("1", "12", "30"), 1.5208, places=4)
+        self.assertIsNone(parse_duration("0", "0", "0"))
+        self.assertIsNone(parse_duration("0", "24", "0"))
+        self.assertIsNone(parse_duration("-1", "0", "0"))
+        self.assertIsNone(parse_duration("abc", "0", "0"))
+        self.assertIsNone(parse_duration("3651", "0", "0"))
+        self.assertEqual(parse_duration("", None, "30"), 30 / 1440)
+
     def test_ago(self):
         def iso(**delta):
             return (NOW - timedelta(**delta)).isoformat()

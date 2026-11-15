@@ -153,10 +153,20 @@ def send_all(channels, subject, body):
     return results
 
 
+def fmt_duration(days):
+    minutes = round(days * 1440)
+    if minutes <= 0:
+        return "0m"
+    d, rest = divmod(minutes, 1440)
+    h, m = divmod(rest, 60)
+    parts = [f"{value}{unit}" for value, unit in ((d, "d"), (h, "h"), (m, "m")) if value]
+    return " ".join(parts)
+
+
 def alert_message(name, device_id, days, threshold_days, last_seen_local):
     subject = f"[Syncthing] Device silent: {name}"
     body = (
-        f"No connection for {days:.1f} days (threshold: {threshold_days:g} days).\n"
+        f"No connection for {fmt_duration(days)} (threshold: {fmt_duration(threshold_days)}).\n"
         f"Last seen: {last_seen_local}\n"
         f"Device ID: {device_id}"
     )
@@ -165,5 +175,5 @@ def alert_message(name, device_id, days, threshold_days, last_seen_local):
 
 def recovery_message(name, device_id, down_days):
     subject = f"[Syncthing] Device back online: {name}"
-    body = f"{name} reconnected after {down_days:.1f} days.\nDevice ID: {device_id}"
+    body = f"{name} reconnected after {fmt_duration(down_days)}.\nDevice ID: {device_id}"
     return subject, body

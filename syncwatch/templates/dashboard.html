@@ -81,7 +81,7 @@
             <th scope="col">Device</th>
             <th scope="col">Status</th>
             <th scope="col">Last ping</th>
-            <th scope="col">Threshold (days)</th>
+            <th scope="col">Threshold</th>
             <th scope="col">Enabled</th>
             <th scope="col"><span class="sr-only">Actions</span></th>
           </tr>
@@ -96,10 +96,14 @@
               <td><span class="badge badge-{{ d.status }}">{{ status_labels.get(d.status, "Unknown") }}</span></td>
               <td>{% if d.last_seen %}{{ fmt_ts(d.last_seen, cfg.tz) }} ({{ ago(d.last_seen) }}){% else %}Never{% endif %}</td>
               <td>
+                {% set th = split_duration(d.threshold_days) %}
                 <form id="edit-{{ d.device_id }}" class="inline-form" method="post" action="{{ url_for('update_device', device_id=d.device_id) }}">
                   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-                  <label class="sr-only" for="threshold-{{ d.device_id }}">Threshold in days for {{ d.name }}</label>
-                  <input id="threshold-{{ d.device_id }}" class="input-num" name="threshold_days" type="number" inputmode="decimal" step="any" min="0.1" max="3650" value="{{ d.threshold_days }}" required>
+                  <div class="duration-group">
+                    <input class="input-num" name="days" type="number" inputmode="numeric" step="1" min="0" max="3650" value="{{ th[0] }}" aria-label="Days" required><span class="unit" aria-hidden="true">d</span>
+                    <input class="input-num" name="hours" type="number" inputmode="numeric" step="1" min="0" max="23" value="{{ th[1] }}" aria-label="Hours" required><span class="unit" aria-hidden="true">h</span>
+                    <input class="input-num" name="minutes" type="number" inputmode="numeric" step="1" min="0" max="59" value="{{ th[2] }}" aria-label="Minutes" required><span class="unit" aria-hidden="true">m</span>
+                  </div>
                   <button type="submit" class="btn">Save</button>
                 </form>
               </td>
@@ -144,9 +148,14 @@
             {% endfor %}
           </select>
         </div>
-        <div class="field">
-          <label for="add-threshold">Silence threshold (days)</label>
-          <input id="add-threshold" name="threshold_days" type="number" inputmode="decimal" step="any" min="0.1" max="3650" value="{{ cfg.max_silence_days }}" required>
+        {% set at = split_duration(cfg.max_silence_days) %}
+        <div class="field" role="group" aria-labelledby="add-threshold-label">
+          <span id="add-threshold-label" class="field-label">Silence threshold</span>
+          <div class="duration-group">
+            <input class="input-num" name="days" type="number" inputmode="numeric" step="1" min="0" max="3650" value="{{ at[0] }}" aria-label="Days" required><span class="unit" aria-hidden="true">d</span>
+            <input class="input-num" name="hours" type="number" inputmode="numeric" step="1" min="0" max="23" value="{{ at[1] }}" aria-label="Hours" required><span class="unit" aria-hidden="true">h</span>
+            <input class="input-num" name="minutes" type="number" inputmode="numeric" step="1" min="0" max="59" value="{{ at[2] }}" aria-label="Minutes" required><span class="unit" aria-hidden="true">m</span>
+          </div>
         </div>
         <button type="submit" class="btn btn-primary">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg>

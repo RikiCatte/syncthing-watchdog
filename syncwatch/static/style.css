@@ -358,6 +358,27 @@ select {
   width: 8rem;
 }
 
+.duration-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.duration-group .input-num {
+  width: 7ch;
+  padding-inline: 8px;
+}
+
+.unit {
+  color: var(--muted-fg);
+  font-size: 0.875rem;
+}
+
+.field-label {
+  font-weight: 500;
+}
+
 input[type="checkbox"] {
   width: 20px;
   height: 20px;

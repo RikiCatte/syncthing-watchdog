@@ -162,9 +162,9 @@ class DeviceStatusTest(unittest.TestCase):
 class FakeClient:
     def __init__(self, devices, connections, stats, folders=(), db_status=None):
         self.responses = {
-            "/rest/system/status": {"myID": "ME", "version": "v1.27.0", "arch": "amd64",
-                                    "os": "linux", "uptime": 90061, "startTime": "2026-03-09T00:00:00Z",
+            "/rest/system/status": {"myID": "ME", "uptime": 90061, "startTime": "2026-03-09T00:00:00Z",
                                     "guiAddressUsed": "0.0.0.0:8384", "tilde": "x"},
+            "/rest/system/version": {"version": "v1.27.0", "arch": "amd64", "os": "linux"},
             "/rest/config/devices": devices,
             "/rest/system/connections": {"connections": connections},
             "/rest/stats/device": stats,
@@ -227,15 +227,34 @@ class PollOnceTest(unittest.TestCase):
 
     def test_poll_once_reports_server_and_folders(self):
         folders = [{"id": "docs", "label": "Docs", "paused": False}]
-        db_status = {"docs": {"state": "syncing", "lastScan": "2026-03-10T11:00:00Z"}}
+        db_status = {"docs": {"state": "syncing", "stateChanged": "2026-03-10T11:00:00Z"}}
         client = FakeClient([], {}, {}, folders, db_status)
 
         summary = monitor.poll_once(client, self.conn, self.cfg, [])
 
         self.assertEqual(summary["server"]["version"], "v1.27.0")
+        self.assertEqual(summary["server"]["arch"], "amd64")
+        self.assertEqual(summary["server"]["os"], "linux")
+        self.assertEqual(summary["server"]["myID"], "ME")
         self.assertNotIn("tilde", summary["server"])
         self.assertEqual(summary["folders"], [{"id": "docs", "label": "Docs", "paused": False,
                                                "state": "syncing", "last_scan": "2026-03-10T11:00:00Z"}])
+
+    def test_version_endpoint_failure_does_not_fail_poll(self):
+        client = FakeClient([], {}, {})
+        base_get = client.get
+
+        def get(path):
+            if path == "/rest/system/version":
+                raise RuntimeError("boom")
+            return base_get(path)
+
+        client.get = get
+        summary = monitor.poll_once(client, self.conn, self.cfg, [])
+
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["server"]["myID"], "ME")
+        self.assertNotIn("version", summary["server"])
 
     def test_folder_status_falls_back_per_folder_and_never_fails_poll(self):
         folders = [{"id": "a/b", "paused": True}, {"id": "c"}]

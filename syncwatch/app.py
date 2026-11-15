@@ -1,7 +1,6 @@
 import base64
 import hmac
 import logging
-import math
 import os
 import secrets
 import threading
@@ -41,9 +40,10 @@ EVENT_LABELS = {
     "notify_error": "Notification failed",
     "api_error": "Syncthing unreachable",
 }
-MIN_THRESHOLD = 0.1
 MAX_THRESHOLD = 3650
-THRESHOLD_ERROR = f"Threshold must be a number of days between {MIN_THRESHOLD} and {MAX_THRESHOLD}."
+THRESHOLD_ERROR = (
+    f"Threshold must be between 1 minute and {MAX_THRESHOLD} days (hours 0-23, minutes 0-59)."
+)
 
 
 def fmt_ts(iso, tz_name):
@@ -91,14 +91,22 @@ def short_id(device_id):
     return f"{device_id[:7]}\u2026"
 
 
-def parse_threshold(raw):
+def split_duration(days):
+    minutes = int(round(days * 1440))
+    return minutes // 1440, (minutes % 1440) // 60, minutes % 60
+
+
+def parse_duration(days_raw, hours_raw, minutes_raw):
     try:
-        value = float(raw)
+        days, hours, minutes = (int(v or 0) for v in (days_raw, hours_raw, minutes_raw))
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(value) or not MIN_THRESHOLD <= value <= MAX_THRESHOLD:
+    if days < 0 or not 0 <= hours <= 23 or not 0 <= minutes <= 59:
         return None
-    return value
+    total = days + hours / 24 + minutes / 1440
+    if not 0 < total <= MAX_THRESHOLD:
+        return None
+    return total
 
 
 def csrf_token():
@@ -140,7 +148,9 @@ def create_app(cfg, conn, channels, state, client):
         # shortcut: Secure flag off because the reverse proxy terminates TLS; set True when serving HTTPS directly.
         SESSION_COOKIE_SECURE=False,
     )
-    app.jinja_env.globals.update(fmt_ts=fmt_ts, ago=ago, fmt_uptime=fmt_uptime, short_id=short_id)
+    app.jinja_env.globals.update(
+        fmt_ts=fmt_ts, ago=ago, fmt_uptime=fmt_uptime, short_id=short_id, split_duration=split_duration,
+    )
 
     def get_conn():
         # sqlite connections are bound to the thread that created them; waitress serves requests from worker threads.
@@ -243,7 +253,8 @@ def create_app(cfg, conn, channels, state, client):
     @app.post("/devices")
     def add_device():
         device_id = request.form.get("device_id", "").strip()
-        threshold = parse_threshold(request.form.get("threshold_days"))
+        threshold = parse_duration(
+            request.form.get("days"), request.form.get("hours"), request.form.get("minutes"))
         summary = state.summary or {}
         known = {
             d["device_id"]: d["name"]
@@ -264,7 +275,8 @@ def create_app(cfg, conn, channels, state, client):
         row = db.get_device(get_conn(), device_id)
         if row is None:
             abort(404)
-        threshold = parse_threshold(request.form.get("threshold_days"))
+        threshold = parse_duration(
+            request.form.get("days"), request.form.get("hours"), request.form.get("minutes"))
         if threshold is None:
             flash(THRESHOLD_ERROR, "error")
         else:
