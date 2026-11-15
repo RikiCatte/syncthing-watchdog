@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>syncthing-watchdog</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <h1 class="brand">syncthing-watchdog</h1>
+      {% if reach == "ok" %}
+        <p class="chip chip-online">Syncthing reachable</p>
+      {% elif reach == "down" %}
+        <p class="chip chip-offline">Syncthing unreachable</p>
+      {% else %}
+        <p class="chip chip-unknown">Waiting for first check</p>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="wrap">
+    {% if cfg.web_auth is none %}
+      <div class="banner banner-warn" role="note">
+        <strong>No authentication configured.</strong>
+        Anyone who can reach this port can view and change the dashboard. Set WEB_AUTH.
+      </div>
+    {% endif %}
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul class="flashes" role="status">
+          {% for category, message in messages %}
+            <li class="flash flash-{{ category }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <p class="wrap">Observes and reports only. Does not modify Syncthing or your files.</p>
+  </footer>
+</body>
+</html>
