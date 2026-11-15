@@ -82,7 +82,7 @@ class DashboardTest(AppTestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertIn("syncthing-watchdog", body)
-        self.assertIn("Observes and reports only", body)
+        self.assertIn("This app observes and reports only", body)
         self.assertIn("v1.27.0", body)
         self.assertIn("laptop", body)
         self.assertIn("No authentication configured", body)
