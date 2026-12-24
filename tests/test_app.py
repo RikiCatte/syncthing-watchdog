@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from syncwatch import db, monitor
-from syncwatch.app import ago, create_app, fmt_ts, fmt_uptime, parse_duration, split_duration
+from syncwatch.app import ago, create_app, fmt_ts, fmt_uptime, main, parse_duration, split_duration
 
 NOW = datetime(2026, 11, 15, 12, 0, tzinfo=timezone.utc)
 CHANNELS = [{"type": "webhook", "url": "http://example.invalid"}]
@@ -273,6 +273,46 @@ class WebConfigTest(unittest.TestCase):
     def test_web_bind_default(self):
         cfg = monitor.load_config({"SYNCTHING_API_KEY": "k"})
         self.assertEqual(cfg["web_bind"], "0.0.0.0:8099")
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, poll_result, check_side_effect=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = {
+            "SYNCTHING_API_KEY": "k",
+            "GENERIC_WEBHOOK_URL": "https://example.invalid/hook",
+            "STATE_DB": os.path.join(tmp.name, "watch.db"),
+        }
+        with mock.patch.dict(os.environ, env), \
+             mock.patch("syncwatch.app.check_channels", side_effect=check_side_effect) as check, \
+             mock.patch("syncwatch.app.poll_once", return_value=poll_result) as poll, \
+             mock.patch("syncwatch.app.serve") as serve, \
+             mock.patch("syncwatch.app.threading.Thread") as thread:
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+        return ctx.exception.code, check, poll, serve, thread
+
+    def test_exits_when_channels_not_ready(self):
+        code, check, poll, serve, thread = self.run_main(
+            {"ok": True}, check_side_effect=RuntimeError("channel down"))
+
+        self.assertEqual(code, 1)
+        self.assertEqual(check.call_count, 1)
+        poll.assert_not_called()
+        serve.assert_not_called()
+        thread.assert_not_called()
+
+    def test_exits_when_syncthing_not_ready(self):
+        result = {"ok": False, "error": "down", "myID": None, "server": None,
+                  "folders": [], "devices": []}
+        code, check, poll, serve, thread = self.run_main(result)
+
+        self.assertEqual(code, 1)
+        check.assert_called_once()
+        self.assertEqual(poll.call_count, 1)
+        serve.assert_not_called()
+        thread.assert_not_called()
 
 
 if __name__ == "__main__":

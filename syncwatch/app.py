@@ -3,6 +3,7 @@ import hmac
 import logging
 import os
 import secrets
+import sys
 import threading
 from datetime import timezone
 from urllib.parse import urlsplit
@@ -21,7 +22,13 @@ from .monitor import (
     poll_once,
     run_loop,
 )
-from .notify import configured_channels, require_at_least_one, send_all, validate_channels
+from .notify import (
+    check_channels,
+    configured_channels,
+    require_at_least_one,
+    send_all,
+    validate_channels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -332,12 +339,22 @@ def main():
     require_at_least_one(channels)
     validate_channels(channels)
 
+    try:
+        check_channels(channels)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
+
     conn = db.connect(cfg["state_db"])
     db.init_db(conn)
     client = SyncthingClient(cfg["url"], cfg["api_key"])
     state = MonitorState()
     app = create_app(cfg, conn, channels, state, client)
-    state.record(poll_once(client, conn, cfg, channels))
+    result = poll_once(client, conn, cfg, channels)
+    state.record(result)
+    if not result.get("ok"):
+        logger.error("Syncthing not ready at startup: %s", result.get("error"))
+        sys.exit(1)
     conn.close()
 
     stop_event = threading.Event()

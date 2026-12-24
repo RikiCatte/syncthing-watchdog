@@ -1,6 +1,9 @@
 import json
 import logging
+import socket
 import smtplib
+import urllib.error
+import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 
@@ -141,6 +144,132 @@ def send_channel(channel, subject, body):
         _post_json(channel["url"], {"title": subject, "message": body})
     else:
         raise ValueError(f"unknown notification channel type: {kind!r}")
+
+
+def _http_get(url, headers=None):
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", USER_AGENT)
+    for name, value in (headers or {}).items():
+        req.add_header(name, value)
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            if not 200 <= resp.status < 300:
+                raise RuntimeError(f"HTTP {resp.status}")
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        # HTTPError subclasses URLError/OSError: keep its HTTP status message.
+        reason = getattr(exc, "reason", None) or exc
+        raise RuntimeError(f"request failed: {reason}") from exc
+
+
+def _json_error(body):
+    try:
+        data = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return None, "invalid JSON response"
+    return data, None
+
+
+def _check_discord(channel):
+    data, error = _json_error(_http_get(channel["webhook_url"]))
+    if error:
+        return error
+    if not (isinstance(data, dict) and data.get("id")):
+        return "unexpected webhook response"
+    return None
+
+
+def _check_telegram(channel):
+    base = f"https://api.telegram.org/bot{channel['token']}"
+    chat = urllib.parse.urlencode({"chat_id": channel["chat_id"]})
+    for path in ("/getMe", f"/getChat?{chat}"):
+        data, error = _json_error(_http_get(base + path))
+        if error:
+            return error
+        if not (isinstance(data, dict) and data.get("ok")):
+            return "unexpected Bot API response"
+    return None
+
+
+def _check_ntfy(channel):
+    parts = urllib.parse.urlsplit(channel["url"])
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    # poll=1 makes the GET terminate immediately instead of streaming.
+    if not any(key == "poll" for key, _ in query):
+        query.append(("poll", "1"))
+    url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+    headers = {"Authorization": f"Bearer {channel['token']}"} if channel.get("token") else None
+    _http_get(url, headers)
+    return None
+
+
+def _check_smtp(channel):
+    port = channel["port"]
+    try:
+        constructor = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+        with constructor(channel["host"], port, timeout=SMTP_TIMEOUT) as server:
+            if port != 465:
+                server.starttls()
+            server.login(channel["username"], channel["password"])
+    except (OSError, smtplib.SMTPException) as exc:
+        return str(exc) or exc.__class__.__name__
+    return None
+
+
+def _check_webhook_url(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "URL must be http(s) with a hostname"
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return "invalid URL port"
+    try:
+        with socket.create_connection((parts.hostname, port), timeout=HTTP_TIMEOUT):
+            pass
+    except OSError as exc:
+        return f"connect failed: {getattr(exc, 'strerror', None) or exc}"
+    return None
+
+
+def _check_slack(channel):
+    return _check_webhook_url(channel["webhook_url"])
+
+
+def _check_webhook(channel):
+    return _check_webhook_url(channel["url"])
+
+
+CHANNEL_CHECKS = {
+    "discord": _check_discord,
+    "slack": _check_slack,
+    "telegram": _check_telegram,
+    "ntfy": _check_ntfy,
+    "smtp": _check_smtp,
+    "webhook": _check_webhook,
+}
+
+
+def check_channels(channels):
+    failures = []
+    for channel in channels:
+        kind = channel["type"]
+        check = CHANNEL_CHECKS.get(kind)
+        if check is None:
+            failures.append(f"{kind}: unknown channel type")
+            continue
+        try:
+            reason = check(channel)
+        except RuntimeError as exc:
+            reason = str(exc)
+        if reason:
+            failures.append(f"{kind}: {reason}")
+        else:
+            logger.info("notification channel %s verified", kind)
+    if failures:
+        raise RuntimeError("notification channel(s) not ready: " + "; ".join(failures))
 
 
 def send_all(channels, subject, body):
