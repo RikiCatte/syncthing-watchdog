@@ -8,6 +8,8 @@ This container only observes and reports. It never changes your Syncthing config
 
 The watchdog polls Syncthing's REST API every `CHECK_INTERVAL`. For each monitored device it records the last time the device was seen. When a device has been silent for longer than its threshold, it sends one alert, then repeats the alert every `RE_ALERT_HOURS` while the device stays silent. When the device comes back, it sends a recovery message.
 
+At startup, before serving, the process verifies the Syncthing API and every configured notification channel (Discord webhook GET, Telegram `getMe`/`getChat`, an ntfy `poll=1` GET, SMTP login; Slack and generic webhooks are only checked for URL format and DNS/TCP reachability — nothing is posted) and exits with a non-zero status if something is not ready. With `restart: unless-stopped`, the container keeps retrying until dependencies come up. After startup there are no more checks: if Syncthing goes down later, the watchdog stays up and reports it.
+
 ## Requirements
 
 - A running Syncthing with the GUI/API enabled and an API key (Settings → Actions → API Key).

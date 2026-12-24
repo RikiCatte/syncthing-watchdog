@@ -6,8 +6,12 @@ from syncwatch import notify
 
 
 class FakeResponse:
-    def __init__(self, status=200):
+    def __init__(self, status=200, body=b""):
         self.status = status
+        self._body = body
+
+    def read(self):
+        return self._body
 
     def __enter__(self):
         return self
@@ -135,6 +139,176 @@ class SendChannelTest(unittest.TestCase):
         self.assertEqual(json.loads(req.data), {"content": "subj\n\nbody"})
         self.assertEqual(req.get_header("Content-type"), "application/json")
         self.assertEqual(req.get_header("User-agent"), notify.USER_AGENT)
+
+
+class CheckChannelsTest(unittest.TestCase):
+    def urlopen_mock(self, response):
+        patcher = mock.patch.object(notify.urllib.request, "urlopen", return_value=response)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_discord_ok(self):
+        channel = {"type": "discord", "webhook_url": "https://discord.example/hook"}
+        self.urlopen_mock(FakeResponse(body=json.dumps({"id": "1"}).encode()))
+
+        notify.check_channels([channel])
+
+    def test_discord_http_error(self):
+        channel = {"type": "discord", "webhook_url": "https://discord.example/hook"}
+        self.urlopen_mock(FakeResponse(404))
+
+        with self.assertRaisesRegex(RuntimeError, "discord: HTTP 404"):
+            notify.check_channels([channel])
+
+    def test_discord_json_without_id(self):
+        channel = {"type": "discord", "webhook_url": "https://discord.example/hook"}
+        self.urlopen_mock(FakeResponse(body=b'{"name": "Catcher of the hook"}'))
+
+        with self.assertRaisesRegex(RuntimeError, "discord: unexpected"):
+            notify.check_channels([channel])
+
+    def test_telegram_ok_checks_getme_and_getchat(self):
+        channel = {"type": "telegram", "token": "tok", "chat_id": "42"}
+        with mock.patch.object(
+            notify.urllib.request, "urlopen",
+            return_value=FakeResponse(body=b'{"ok": true}'),
+        ) as urlopen:
+            notify.check_channels([channel])
+
+        self.assertEqual(urlopen.call_count, 2)
+        urls = [call.args[0].full_url for call in urlopen.call_args_list]
+        self.assertEqual(urls[0], "https://api.telegram.org/bottok/getMe")
+        self.assertEqual(urls[1], "https://api.telegram.org/bottok/getChat?chat_id=42")
+        self.assertEqual(urlopen.call_args.args[0].get_header("User-agent"), notify.USER_AGENT)
+
+    def test_telegram_http_error(self):
+        channel = {"type": "telegram", "token": "tok", "chat_id": "42"}
+        self.urlopen_mock(FakeResponse(401))
+
+        with self.assertRaisesRegex(RuntimeError, "telegram: HTTP 401"):
+            notify.check_channels([channel])
+
+    def test_telegram_not_ok(self):
+        channel = {"type": "telegram", "token": "tok", "chat_id": "42"}
+        self.urlopen_mock(FakeResponse(body=b'{"ok": false}'))
+
+        with self.assertRaisesRegex(RuntimeError, "telegram: unexpected"):
+            notify.check_channels([channel])
+
+    def test_ntfy_adds_poll_and_token_header(self):
+        channel = {"type": "ntfy", "url": "https://ntfy.example/topic?q=1", "token": "secret"}
+        with mock.patch.object(
+            notify.urllib.request, "urlopen", return_value=FakeResponse(body=b"[]")
+        ) as urlopen:
+            notify.check_channels([channel])
+
+        req = urlopen.call_args.args[0]
+        self.assertIn("poll=1", req.full_url)
+        self.assertIn("q=1", req.full_url)
+        self.assertEqual(req.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(req.get_header("User-agent"), notify.USER_AGENT)
+
+    def test_ntfy_http_error(self):
+        channel = {"type": "ntfy", "url": "https://ntfy.example/topic"}
+        self.urlopen_mock(FakeResponse(403))
+
+        with self.assertRaisesRegex(RuntimeError, "ntfy: HTTP 403"):
+            notify.check_channels([channel])
+
+    def test_smtp_587_uses_starttls_and_never_sends(self):
+        channel = {
+            "type": "smtp", "host": "smtp.example", "port": 587,
+            "username": "u", "password": "p",
+            "from_addr": "f@example.com", "to_addrs": ["t@example.com"],
+        }
+        with mock.patch.object(notify.smtplib, "SMTP") as smtp_cls:
+            notify.check_channels([channel])
+
+        server = smtp_cls.return_value.__enter__.return_value
+        smtp_cls.assert_called_once_with("smtp.example", 587, timeout=notify.SMTP_TIMEOUT)
+        server.starttls.assert_called_once()
+        server.login.assert_called_once_with("u", "p")
+        server.send_message.assert_not_called()
+
+    def test_smtp_465_uses_smtp_ssl_without_starttls(self):
+        channel = {
+            "type": "smtp", "host": "smtp.example", "port": 465,
+            "username": "u", "password": "p",
+            "from_addr": "f@example.com", "to_addrs": ["t@example.com"],
+        }
+        with mock.patch.object(notify.smtplib, "SMTP") as smtp_cls, \
+             mock.patch.object(notify.smtplib, "SMTP_SSL") as ssl_cls:
+            notify.check_channels([channel])
+
+        smtp_cls.assert_not_called()
+        ssl_cls.assert_called_once_with("smtp.example", 465, timeout=notify.SMTP_TIMEOUT)
+        ssl_cls.return_value.__enter__.return_value.starttls.assert_not_called()
+
+    def test_smtp_login_error(self):
+        channel = {
+            "type": "smtp", "host": "smtp.example", "port": 587,
+            "username": "u", "password": "p",
+            "from_addr": "f@example.com", "to_addrs": ["t@example.com"],
+        }
+        with mock.patch.object(notify.smtplib, "SMTP") as smtp_cls:
+            server = smtp_cls.return_value.__enter__.return_value
+            server.login.side_effect = notify.smtplib.SMTPException("auth failed")
+            with self.assertRaisesRegex(RuntimeError, "smtp: auth failed"):
+                notify.check_channels([channel])
+
+    def test_bad_scheme_fails_without_socket(self):
+        channel = {"type": "slack", "webhook_url": "ftp://example.com/hook"}
+        with mock.patch.object(notify.socket, "create_connection") as create:
+            with self.assertRaisesRegex(RuntimeError, "slack: URL must be http"):
+                notify.check_channels([channel])
+
+        create.assert_not_called()
+
+    def test_https_webhook_connects_on_443(self):
+        channel = {"type": "webhook", "url": "https://example.invalid/hook"}
+        with mock.patch.object(notify.socket, "create_connection") as create:
+            notify.check_channels([channel])
+
+        create.assert_called_once_with(("example.invalid", 443), timeout=notify.HTTP_TIMEOUT)
+
+    def test_http_webhook_connects_on_80(self):
+        channel = {"type": "slack", "webhook_url": "http://example.invalid/hook"}
+        with mock.patch.object(notify.socket, "create_connection") as create:
+            notify.check_channels([channel])
+
+        create.assert_called_once_with(("example.invalid", 80), timeout=notify.HTTP_TIMEOUT)
+
+    def test_unknown_type_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "pigeon: unknown channel type"):
+            notify.check_channels([{"type": "carrier-pigeon"}])
+
+    def test_collects_all_failures_without_secrets(self):
+        channels = [
+            {"type": "discord", "webhook_url": "https://discord.example/hook-secret"},
+            {"type": "telegram", "token": "supersecret", "chat_id": "42"},
+            {"type": "ntfy", "url": "https://ntfy.example/topic", "token": "toksecret"},
+        ]
+        self.urlopen_mock(FakeResponse(500))
+
+        with self.assertRaises(RuntimeError) as ctx:
+            notify.check_channels(channels)
+
+        message = str(ctx.exception)
+        self.assertIn("discord", message)
+        self.assertIn("telegram", message)
+        self.assertIn("ntfy", message)
+        self.assertNotIn("hook-secret", message)
+        self.assertNotIn("supersecret", message)
+        self.assertNotIn("toksecret", message)
+
+    def test_all_ok_does_not_raise(self):
+        channels = [
+            {"type": "discord", "webhook_url": "https://discord.example/h"},
+            {"type": "webhook", "url": "https://example.invalid/h"},
+        ]
+        self.urlopen_mock(FakeResponse(body=b'{"id": "1"}'))
+        with mock.patch.object(notify.socket, "create_connection"):
+            notify.check_channels(channels)
 
 
 if __name__ == "__main__":
